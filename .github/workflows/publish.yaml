@@ -7,6 +7,7 @@ on:
 
 jobs:
   publish:
+    if: github.repository == 'rust-analyzer/rowan'
     runs-on: ubuntu-latest
     environment: publish
     permissions:
