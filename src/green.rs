@@ -42,6 +42,29 @@ mod tests {
     }
 
     #[test]
+    fn node_cache_dedups_across_table_growth() {
+        // Enough distinct nodes to make the cache's tables grow many times.
+        // Every interned entry must stay findable afterwards.
+        fn build(cache: &mut NodeCache, i: usize) -> GreenNode {
+            let mut builder = GreenNodeBuilder::with_cache(cache);
+            builder.start_node(SyntaxKind(1));
+            builder.token(SyntaxKind(2), &i.to_string());
+            builder.finish_node();
+            builder.finish()
+        }
+
+        let mut cache = NodeCache::default();
+        let first: Vec<GreenNode> = (0..10_000).map(|i| build(&mut cache, i)).collect();
+        for (i, node) in first.iter().enumerate() {
+            let again = build(&mut cache, i);
+            assert!(
+                std::ptr::eq::<GreenNodeData>(&**node, &*again),
+                "node {i} was not deduplicated"
+            );
+        }
+    }
+
+    #[test]
     fn covering_element_skips_zero_width() {
         let mut builder = GreenNodeBuilder::new();
         let root = SyntaxKind(0);
