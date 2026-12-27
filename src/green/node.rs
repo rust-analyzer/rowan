@@ -51,6 +51,38 @@ pub struct GreenNode {
     ptr: ThinArc<GreenNodeHead, GreenChild>,
 }
 
+impl Drop for GreenNode {
+    fn drop(&mut self) {
+        // Freeing a node frees its children, and the default drop glue does that
+        // recursively, once per tree level, which overflows the stack on deep
+        // trees. Instead, when this is the last reference, free the node and its
+        // uniquely owned descendants from a heap-allocated work list.
+        if !self.is_unique() || !self.has_unique_child_node() {
+            return;
+        }
+
+        // Each child moved onto the work list is replaced by a clone of this
+        // empty node, so freeing the parent no longer reaches it.
+        let placeholder = GreenNode::new(SyntaxKind(0), []);
+        let mut stack = vec![mem::replace(&mut self.ptr, placeholder.ptr.clone())];
+        while let Some(ptr) = stack.pop() {
+            let mut arc = Arc::from_thin(ptr);
+            if let Some(data) = Arc::get_mut(&mut arc) {
+                for child in data.slice_mut() {
+                    if let GreenChild::Node { node, .. } = child {
+                        if node.is_unique() {
+                            stack.push(mem::replace(&mut node.ptr, placeholder.ptr.clone()));
+                        }
+                    }
+                }
+            }
+            // Frees the node if this was the last reference. Its uniquely owned
+            // children are on `stack` now, so this does not recurse.
+            drop(arc);
+        }
+    }
+}
+
 impl ToOwned for GreenNodeData {
     type Owned = GreenNode;
 
@@ -232,6 +264,17 @@ impl GreenNode {
         };
 
         GreenNode { ptr: data }
+    }
+
+    #[inline]
+    fn is_unique(&self) -> bool {
+        self.ptr.with_arc(|arc| arc.is_unique())
+    }
+
+    fn has_unique_child_node(&self) -> bool {
+        self.slice()
+            .iter()
+            .any(|child| matches!(child, GreenChild::Node { node, .. } if node.is_unique()))
     }
 
     #[inline]

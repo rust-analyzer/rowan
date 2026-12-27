@@ -41,6 +41,42 @@ mod tests {
         eprintln!("GreenElement       {}", size_of::<GreenElement>());
     }
 
+    fn deep_chain(depth: usize) -> GreenNode {
+        let mut node = GreenNode::new(SyntaxKind(1), [GreenToken::new(SyntaxKind(2), "x").into()]);
+        for _ in 0..depth {
+            node = GreenNode::new(SyntaxKind(1), [node.into()]);
+        }
+        node
+    }
+
+    #[test]
+    fn drop_deep_tree_on_small_stack() {
+        // Dropping used to recurse once per level and overflow the stack.
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| drop(deep_chain(100_000)))
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn drop_keeps_shared_subtrees_alive() {
+        let shared = deep_chain(1_000);
+        let a = GreenNode::new(SyntaxKind(3), [shared.clone().into()]);
+        let b = GreenNode::new(SyntaxKind(3), [shared.into()]);
+        drop(a);
+
+        let mut depth = 0;
+        let mut node = b.children().next().unwrap().into_node().unwrap().to_owned();
+        while let Some(child) = node.children().next().and_then(|it| it.into_node()) {
+            node = child.to_owned();
+            depth += 1;
+        }
+        assert_eq!(depth, 1_000);
+        assert_eq!(node.children().next().unwrap().into_token().unwrap().text(), "x");
+    }
+
     #[test]
     fn covering_element_skips_zero_width() {
         let mut builder = GreenNodeBuilder::new();
