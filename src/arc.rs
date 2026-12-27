@@ -251,6 +251,10 @@ impl<H, T> HeaderSlice<H, [T]> {
     pub(crate) fn slice(&self) -> &[T] {
         &self.slice
     }
+
+    pub(crate) fn slice_mut(&mut self) -> &mut [T] {
+        &mut self.slice
+    }
 }
 
 impl<H, T> Deref for HeaderSlice<H, [T; 0]> {
