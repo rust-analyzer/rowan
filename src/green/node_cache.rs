@@ -11,8 +11,13 @@ use super::element::GreenElement;
 
 type HashMap<K, V> = hashbrown::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
+/// An interned value together with the hash it was interned under.
+///
+/// Storing the hash lets the table grow without re-hashing anything: re-hashing
+/// a node from scratch would walk its entire subtree, which made building deep
+/// trees quadratic.
 #[derive(Debug)]
-struct NoHash<T>(T);
+struct NoHash<T>(T, u64);
 
 /// Interner for GreenTokens and GreenNodes
 // XXX: the impl is a bit tricky. As usual when writing interners, we want to
@@ -37,28 +42,6 @@ struct NoHash<T>(T);
 pub struct NodeCache {
     nodes: HashMap<NoHash<GreenNode>, ()>,
     tokens: HashMap<NoHash<GreenToken>, ()>,
-}
-
-fn token_hash(token: &GreenTokenData) -> u64 {
-    let mut h = FxHasher::default();
-    token.kind().hash(&mut h);
-    token.text().hash(&mut h);
-    token.leading_trivia().hash(&mut h);
-    token.trailing_trivia().hash(&mut h);
-    h.finish()
-}
-
-fn node_hash(node: &GreenNodeData) -> u64 {
-    let mut h = FxHasher::default();
-    node.kind().hash(&mut h);
-    for child in node.children() {
-        match child {
-            NodeOrToken::Node(it) => node_hash(it),
-            NodeOrToken::Token(it) => token_hash(it),
-        }
-        .hash(&mut h)
-    }
-    h.finish()
 }
 
 fn element_id(elem: GreenElementRef<'_>) -> *const () {
@@ -124,7 +107,7 @@ impl NodeCache {
             }
             RawEntryMut::Vacant(entry) => {
                 let node = build_node(children);
-                entry.insert_with_hasher(hash, NoHash(node.clone()), (), |n| node_hash(&n.0));
+                entry.insert_with_hasher(hash, NoHash(node.clone(), hash), (), |n| n.1);
                 node
             }
         };
@@ -175,7 +158,7 @@ impl NodeCache {
             RawEntryMut::Occupied(entry) => entry.key().0.clone(),
             RawEntryMut::Vacant(entry) => {
                 let token = GreenToken::with_trivia(kind, text, leading, trailing);
-                entry.insert_with_hasher(hash, NoHash(token.clone()), (), |t| token_hash(&t.0));
+                entry.insert_with_hasher(hash, NoHash(token.clone(), hash), (), |t| t.1);
                 token
             }
         };
